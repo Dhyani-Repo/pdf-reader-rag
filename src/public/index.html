@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Local RAG PDF Reader</title>
+  <link rel="stylesheet" href="style.css">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="glow-container">
+    <div class="glow-sphere glow-sphere-1"></div>
+    <div class="glow-sphere glow-sphere-2"></div>
+  </div>
+
+  <div class="app-container">
+    <header class="app-header animate-fade-in">
+      <div class="logo">
+        <span class="logo-icon">🔮</span>
+        <h1>Local PDF Reader</h1>
+      </div>
+      <div class="subtitle">Powered by Ollama & ChromaDB</div>
+    </header>
+
+    <div class="main-layout">
+      <!-- Left Panel: Upload & Document Info -->
+      <aside class="side-panel animate-slide-left">
+        <div class="glass-card upload-card">
+          <h2>Upload PDF</h2>
+          <p class="card-desc">Your document will be parsed, chunked, and stored locally in ChromaDB.</p>
+          
+          <div class="upload-zone" id="upload-zone">
+            <input type="file" id="file-input" accept="application/pdf" style="display: none;">
+            <div class="upload-icon">📄</div>
+            <p class="upload-text">Drag & drop your PDF here or <span class="highlight">browse</span></p>
+            <p class="file-size-limit">PDF up to 50MB</p>
+          </div>
+
+          <div class="file-preview" id="file-preview" style="display: none;">
+            <span class="file-icon">📝</span>
+            <span class="file-name" id="file-name">filename.pdf</span>
+            <button class="remove-file-btn" id="remove-file-btn">&times;</button>
+          </div>
+
+          <button class="btn btn-primary" id="index-btn" disabled>Index Document</button>
+
+          <!-- Indexing Progress -->
+          <div class="progress-container" id="progress-container" style="display: none;">
+            <div class="progress-header">
+              <span id="progress-status">Extracting text...</span>
+              <span id="progress-percentage">0%</span>
+            </div>
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" id="progress-bar-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card doc-info-card">
+          <h2>Active Document</h2>
+          <div id="active-doc-placeholder" class="info-placeholder">
+            No document loaded. Upload and index a PDF above.
+          </div>
+          <div id="active-doc-details" style="display: none;">
+            <div class="info-row">
+              <span class="info-label">Name:</span>
+              <span class="info-value" id="active-doc-name">-</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Vectors Stored:</span>
+              <span class="info-value" id="active-doc-chunks">-</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Status:</span>
+              <span class="badge badge-success">Indexed</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sources / Citation panel -->
+        <div class="glass-card sources-card">
+          <h2>Retrieved Context</h2>
+          <p class="card-desc">The semantic text chunks retrieved from ChromaDB for the last query.</p>
+          <div id="sources-container" class="sources-list">
+            <div class="info-placeholder">
+              No query executed yet. Ask a question to see the retrieved text.
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Right Panel: Chat interface -->
+      <main class="chat-panel animate-slide-right">
+        <div class="glass-card chat-card">
+          <div class="chat-header">
+            <h2>Chat with PDF</h2>
+            <div class="chat-status" id="chat-status">
+              <span class="status-indicator-offline" id="status-indicator"></span>
+              <span id="status-text">Select a document to begin</span>
+            </div>
+          </div>
+
+          <div class="chat-messages" id="chat-messages">
+            <div class="message system-message">
+              <div class="message-content">
+                Welcome! Once you upload and index a PDF on the left panel, you can ask questions about its content here. Your query will run against local vectors in ChromaDB and generate answers using the local <strong>qwen2.5:latest</strong> model.
+              </div>
+            </div>
+          </div>
+
+          <form class="chat-input-area" id="chat-form">
+            <input 
+              type="text" 
+              id="chat-input" 
+              placeholder="Ask a question about the active document..." 
+              autocomplete="off" 
+              disabled
+            >
+            <button type="submit" class="send-btn" id="send-btn" disabled>
+              <svg viewBox="0 0 24 24" class="send-icon">
+                <path d="M2,21L23,12L2,3V10L17,12L2,14V21Z" />
+              </svg>
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const uploadZone = document.getElementById('upload-zone');
+    const fileInput = document.getElementById('file-input');
+    const filePreview = document.getElementById('file-preview');
+    const fileName = document.getElementById('file-name');
+    const removeFileBtn = document.getElementById('remove-file-btn');
+    const indexBtn = document.getElementById('index-btn');
+    const progressContainer = document.getElementById('progress-container');
+    const progressStatus = document.getElementById('progress-status');
+    const progressBarFill = document.getElementById('progress-bar-fill');
+    const progressPercentage = document.getElementById('progress-percentage');
+    
+    const activeDocPlaceholder = document.getElementById('active-doc-placeholder');
+    const activeDocDetails = document.getElementById('active-doc-details');
+    const activeDocName = document.getElementById('active-doc-name');
+    const activeDocChunks = document.getElementById('active-doc-chunks');
+    const sourcesContainer = document.getElementById('sources-container');
+
+    const chatStatus = document.getElementById('chat-status');
+    const statusIndicator = document.getElementById('status-indicator');
+    const statusText = document.getElementById('status-text');
+    const chatMessages = document.getElementById('chat-messages');
+    const chatForm = document.getElementById('chat-form');
+    const chatInput = document.getElementById('chat-input');
+    const sendBtn = document.getElementById('send-btn');
+
+    let selectedFile = null;
+    let activeFileKey = 'all'; // Default to query everything if they want, but updated on upload
+
+    // Handle drag and drop events
+    ['dragenter', 'dragover'].forEach(eventName => {
+      uploadZone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        uploadZone.classList.add('dragover');
+      }, false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+      uploadZone.addEventListener(eventName, (e) => {
+        e.preventDefault();
+        uploadZone.classList.remove('dragover');
+      }, false);
+    });
+
+    uploadZone.addEventListener('drop', (e) => {
+      const dt = e.dataTransfer;
+      const files = dt.files;
+      if (files.length > 0 && files[0].type === 'application/pdf') {
+        handleFileSelection(files[0]);
+      }
+    });
+
+    uploadZone.addEventListener('click', () => {
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files.length > 0) {
+        handleFileSelection(e.target.files[0]);
+      }
+    });
+
+    function handleFileSelection(file) {
+      selectedFile = file;
+      fileName.textContent = file.name;
+      uploadZone.style.display = 'none';
+      filePreview.style.display = 'flex';
+      indexBtn.disabled = false;
+    }
+
+    removeFileBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedFile = null;
+      fileInput.value = '';
+      filePreview.style.display = 'none';
+      uploadZone.style.display = 'flex';
+      indexBtn.disabled = true;
+      progressContainer.style.display = 'none';
+    });
+
+    // Ingestion flow
+    indexBtn.addEventListener('click', async () => {
+      if (!selectedFile) return;
+
+      const formData = new FormData();
+      formData.append('pdf', selectedFile);
+
+      indexBtn.disabled = true;
+      removeFileBtn.style.display = 'none';
+      progressContainer.style.display = 'block';
+      progressBarFill.style.width = '0%';
+      progressPercentage.textContent = '0%';
+      progressStatus.textContent = 'Extracting PDF text...';
+
+      // Fake progress animation for extraction stage
+      let pct = 0;
+      const progressInterval = setInterval(() => {
+        if (pct < 60) {
+          pct += 5;
+          progressBarFill.style.width = `${pct}%`;
+          progressPercentage.textContent = `${pct}%`;
+        }
+      }, 300);
+
+      try {
+        const response = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData,
+        });
+
+        clearInterval(progressInterval);
+
+        if (!response.ok) {
+          const errData = await response.json();
+          throw new Error(errData.error || 'Failed to index PDF');
+        }
+
+        const data = await response.json();
+        
+        // Complete the progress animation
+        progressBarFill.style.width = '100%';
+        progressPercentage.textContent = '100%';
+        progressStatus.textContent = 'Indexing Complete!';
+        
+        // Set active document details
+        activeFileKey = data.fileKey;
+        activeDocPlaceholder.style.display = 'none';
+        activeDocDetails.style.display = 'block';
+        activeDocName.textContent = data.fileName;
+        activeDocChunks.textContent = `${data.chunksCount} chunks`;
+
+        // Enable Chat Input
+        statusIndicator.className = 'status-indicator-online';
+        statusText.textContent = `Ready to chat`;
+        chatInput.disabled = false;
+        sendBtn.disabled = false;
+
+        // Reset upload zone
+        setTimeout(() => {
+          progressContainer.style.display = 'none';
+          filePreview.style.display = 'none';
+          uploadZone.style.display = 'flex';
+          removeFileBtn.style.display = 'inline';
+          selectedFile = null;
+          fileInput.value = '';
+        }, 2000);
+
+        // Add system message
+        addMessage(`Document "${data.fileName}" successfully processed and loaded into local vector DB. Ask your questions below!`, 'system-message');
+
+      } catch (err) {
+        clearInterval(progressInterval);
+        progressStatus.textContent = 'Error occurred';
+        progressBarFill.style.backgroundColor = '#ef4444';
+        alert(`Error indexing document: ${err.message}`);
+        indexBtn.disabled = false;
+        removeFileBtn.style.display = 'inline';
+      }
+    });
+
+    let shouldAutoScroll = true;
+
+    // Track user scrolling to toggle auto-scroll behavior
+    chatMessages.addEventListener('scroll', () => {
+      const threshold = 50; // pixels from bottom
+      const isAtBottom = chatMessages.scrollHeight - chatMessages.clientHeight - chatMessages.scrollTop <= threshold;
+      shouldAutoScroll = isAtBottom;
+    });
+
+    function scrollToBottom(force = false) {
+      if (force || shouldAutoScroll) {
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }
+    }
+
+    // Chat flow
+    chatForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const question = chatInput.value.trim();
+      if (!question) return;
+
+      // Reset auto-scroll flag for new queries
+      shouldAutoScroll = true;
+
+      // Disable input while generating
+      chatInput.value = '';
+      chatInput.disabled = true;
+      sendBtn.disabled = true;
+
+      // Add user message to window
+      addMessage(question, 'user-message');
+
+      // Create AI message element with spinner
+      const aiMessageEl = document.createElement('div');
+      aiMessageEl.className = 'message ai-message';
+      const aiContentEl = document.createElement('div');
+      aiContentEl.className = 'message-content';
+      aiContentEl.innerHTML = '<span class="typing-indicator"><span></span><span></span><span></span></span>';
+      aiMessageEl.appendChild(aiContentEl);
+      chatMessages.appendChild(aiMessageEl);
+      scrollToBottom(true);
+
+      // Clear sources
+      sourcesContainer.innerHTML = '<div class="info-placeholder">Retrieving context from database...</div>';
+
+      try {
+        const queryParams = new URLSearchParams({
+          question: question,
+          fileKey: activeFileKey
+        });
+
+        const eventSource = new EventSource(`/api/query?${queryParams.toString()}`);
+        let answerText = '';
+        let sourcesReceived = false;
+
+        eventSource.onmessage = (event) => {
+          if (event.data === '[DONE]') {
+            eventSource.close();
+            chatInput.disabled = false;
+            sendBtn.disabled = false;
+            chatInput.focus();
+            return;
+          }
+
+          const data = JSON.parse(event.data);
+
+          if (data.type === 'sources') {
+            sourcesReceived = true;
+            renderSources(data.sources);
+          } else if (data.type === 'content') {
+            if (aiContentEl.querySelector('.typing-indicator')) {
+              aiContentEl.innerHTML = ''; // Clear spinner
+            }
+            answerText += data.text;
+            // Simple markdown paragraph/line replacement for display
+            aiContentEl.innerHTML = answerText
+              .replace(/\n\n/g, '<br><br>')
+              .replace(/\n/g, '<br>')
+              .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+            scrollToBottom();
+          } else if (data.type === 'error') {
+            eventSource.close();
+            aiContentEl.innerHTML = `<span class="error-text">Error: ${data.error}</span>`;
+            chatInput.disabled = false;
+            sendBtn.disabled = false;
+          }
+        };
+
+        eventSource.onerror = (err) => {
+          console.error('SSE connection error:', err);
+          eventSource.close();
+          if (!answerText) {
+            aiContentEl.innerHTML = `<span class="error-text">Failed to connect to local streaming API. Check if Ollama server is online.</span>`;
+          }
+          chatInput.disabled = false;
+          sendBtn.disabled = false;
+        };
+
+      } catch (err) {
+        aiContentEl.innerHTML = `<span class="error-text">Error sending request: ${err.message}</span>`;
+        chatInput.disabled = false;
+        sendBtn.disabled = false;
+      }
+    });
+
+    function addMessage(text, className) {
+      const msgEl = document.createElement('div');
+      msgEl.className = `message ${className}`;
+      const contentEl = document.createElement('div');
+      contentEl.className = 'message-content';
+      contentEl.textContent = text;
+      msgEl.appendChild(contentEl);
+      chatMessages.appendChild(msgEl);
+      scrollToBottom(true);
+    }
+
+    function renderSources(sources) {
+      if (sources.length === 0) {
+        sourcesContainer.innerHTML = '<div class="info-placeholder">No relevant document sections found.</div>';
+        return;
+      }
+
+      sourcesContainer.innerHTML = '';
+      sources.forEach((src, idx) => {
+        const srcEl = document.createElement('div');
+        srcEl.className = 'source-item';
+        srcEl.innerHTML = `
+          <div class="source-header">
+            <span class="source-index">Chunk #${idx + 1}</span>
+            <span class="source-file">${src.sourceName}</span>
+          </div>
+          <div class="source-text">${src.text}</div>
+        `;
+        sourcesContainer.appendChild(srcEl);
+      });
+    }
+  </script>
+</body>
+</html>

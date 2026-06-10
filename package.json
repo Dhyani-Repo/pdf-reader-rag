@@ -1,0 +1,27 @@
+{
+  "name": "local-pdf-rag",
+  "version": "1.0.0",
+  "description": "Local PDF Reader with ChromaDB and Ollama",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "ts-node src/server.ts"
+  },
+  "dependencies": {
+    "chromadb": "^3.4.3",
+    "express": "^4.19.2",
+    "langchain": "^1.4.4",
+    "multer": "^1.4.5-lts.1",
+    "ollama": "^0.6.3",
+    "pdf-parse": "^2.4.5"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/multer": "^1.4.11",
+    "@types/node": "^20.12.12",
+    "@types/pdf-parse": "^1.1.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  }
+}
